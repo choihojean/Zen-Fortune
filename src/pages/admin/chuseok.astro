@@ -22,7 +22,6 @@ const characterCount = chuseokContent.characters.length;
     <div class="head-actions">
       <a class="btn btn-secondary" href="/api/admin/chuseok/entries?format=csv">CSV 다운로드</a>
       <button id="refreshBtn" class="btn btn-ghost" type="button">새로고침</button>
-      <button id="resetAllBtn" class="btn btn-danger" type="button" title="테스트 세션과 응모를 모두 삭제">전체 초기화</button>
     </div>
   </header>
 
@@ -38,14 +37,14 @@ const characterCount = chuseokContent.characters.length;
       <span class="stat-sub" data-key="entries_rate_text">완료자 중 — %</span>
     </article>
     <article class="stat admin-card">
-      <span class="admin-cap">당첨 (별도 추첨 도구)</span>
-      <div class="stat-value" data-key="winners_total">—</div>
-      <span class="stat-sub" data-key="excluded_text">수동 제외 —</span>
+      <span class="admin-cap">제외 처리</span>
+      <div class="stat-value" data-key="excluded_total">—</div>
+      <span class="stat-sub" data-key="excluded_text">추첨 대상에서 빠진 응모</span>
     </article>
     <article class="stat admin-card is-dark">
       <span class="admin-cap" style="color:#8a7454">응모 상태</span>
       <div class="stat-value" data-key="draw_state" style="font-size:22px;line-height:28px;">—</div>
-      <span class="stat-sub" data-key="draw_window_text">기간 제한 없음</span>
+      <span class="stat-sub" data-key="draw_window_text">응모 기간 제한 없음</span>
     </article>
   </section>
 
@@ -70,7 +69,8 @@ const characterCount = chuseokContent.characters.length;
       </div>
       <div class="list-tools">
         <input id="entrySearch" class="input" type="search" placeholder="이름·연락처·캐릭터 검색" />
-        <label class="checkbox"><input type="checkbox" id="winnersOnly" /> <span>당첨자만</span></label>
+        <label class="checkbox" title="화면 공유 시에는 꺼두세요. CSV 에는 항상 전체 번호가 들어갑니다."><input type="checkbox" id="showPhone" /> <span>번호 표시</span></label>
+        <label class="checkbox" id="winnersOnlyWrap" hidden><input type="checkbox" id="winnersOnly" /> <span>당첨자만</span></label>
         <span class="list-count" id="entryCount">—</span>
       </div>
     </div>
@@ -96,6 +96,15 @@ const characterCount = chuseokContent.characters.length;
       </div>
     </div>
     <div id="questionDist" class="qdist"><div class="row-empty">불러오는 중…</div></div>
+  </section>
+
+  <section class="admin-card danger" style="margin-top:32px;">
+    <div>
+      <span class="admin-cap" style="color:#b54a3c;">Danger zone</span>
+      <h2 class="card-title" style="margin-top:4px;">데이터 전체 초기화</h2>
+      <p class="danger-text">테스트 결과와 럭키드로우 응모를 모두 삭제합니다. 시연·테스트 데이터를 정리할 때만 사용하고, 이벤트 시작 후에는 누르지 마세요. 되돌릴 수 없습니다.</p>
+    </div>
+    <button id="resetAllBtn" class="btn btn-danger danger-btn" type="button">전체 초기화…</button>
   </section>
 
   <style>
@@ -133,6 +142,10 @@ const characterCount = chuseokContent.characters.length;
     .etable th:first-child { padding-left: 24px; }
 
     .qdist { padding: 8px 24px 18px; display: flex; flex-direction: column; gap: 18px; }
+
+    .danger { padding: 22px 24px; display: flex; align-items: center; justify-content: space-between; gap: 24px; border-color: #f0d6d0; }
+    .danger-text { margin: 8px 0 0; max-width: 62ch; font-family: var(--font-ui-kr); font-size: 13px; line-height: 20px; color: #6b5842; }
+    .danger-btn { flex-shrink: 0; border: 1px solid #e6b8ae; padding: 10px 16px; }
 
     @media (max-width: 1100px) {
       .stats { grid-template-columns: repeat(2, 1fr); }
@@ -214,12 +227,12 @@ const characterCount = chuseokContent.characters.length;
       setText('entries_total', d.entries.total.toLocaleString());
       const rate = d.sessions.total ? Math.round((d.entries.total / d.sessions.total) * 100) : 0;
       setText('entries_rate_text', `완료자 중 ${rate}% 응모`);
-      setText('winners_total', d.entries.winners.toLocaleString());
-      setText('excluded_text', d.entries.excluded ? `수동 제외 ${d.entries.excluded}명` : '수동 제외 없음');
+      setText('excluded_total', d.entries.excluded.toLocaleString());
+      document.getElementById('winnersOnlyWrap')!.hidden = d.entries.winners === 0;
       const stateLabel = { open: '응모 진행 중', not_started: '응모 대기', ended: '응모 마감' }[d.event.drawState];
       setText('draw_state', d.event.testOpen ? stateLabel : `${stateLabel} · 테스트 종료`);
       const win = [d.event.drawOpensAt ? `시작 ${fmt(d.event.drawOpensAt)}` : null, d.event.drawClosesAt ? `마감 ${fmt(d.event.drawClosesAt)}` : null].filter(Boolean).join(' · ');
-      setText('draw_window_text', win || '기간 제한 없음 (CHUSEOK_DRAW_* 환경변수)');
+      setText('draw_window_text', win || '응모 기간 제한 없음');
 
       const dist = document.getElementById('charDist')!;
       const max = Math.max(1, ...d.characters.map((c) => c.count));
@@ -254,9 +267,12 @@ const characterCount = chuseokContent.characters.length;
       renderEntries();
     }
 
+    const maskPhone = (v: string) => v.replace(/^(\d{3})-(\d{3,4})-(\d{4})$/, (_m, a, mid, c) => `${a}-${'*'.repeat(mid.length)}-${c}`);
+
     function renderEntries() {
       const q = (document.getElementById('entrySearch') as HTMLInputElement).value.trim().toLowerCase();
       const winnersOnly = (document.getElementById('winnersOnly') as HTMLInputElement).checked;
+      const showPhone = (document.getElementById('showPhone') as HTMLInputElement).checked;
       const list = entries.filter((e) => {
         if (winnersOnly && !e.is_winner) return false;
         if (!q) return true;
@@ -276,7 +292,7 @@ const characterCount = chuseokContent.characters.length;
           <tr data-id="${e.id}" class="${e.is_excluded ? 'is-excluded' : ''}">
             <td>${e.id}</td>
             <td>${esc(e.employee_name)}</td>
-            <td class="email">${esc(e.phone_display)}</td>
+            <td class="email">${esc(showPhone ? e.phone_display : maskPhone(e.phone_display))}</td>
             <td>${esc(e.character_name)}</td>
             <td>${fmt(e.entered_at)}</td>
             <td class="status">${status}</td>
@@ -293,7 +309,7 @@ const characterCount = chuseokContent.characters.length;
         await Promise.all([loadStats(), loadEntries()]);
       } catch (err) {
         console.error(err);
-        document.getElementById('charDist')!.innerHTML = '<div class="row-empty">불러오지 못했어요. DB 스키마(supabase/chuseok_schema.sql)가 적용되었는지 확인해 주세요.</div>';
+        document.getElementById('charDist')!.innerHTML = '<div class="row-empty">데이터를 불러오지 못했어요. 새로고침해 보고, 계속 실패하면 개발 담당자에게 알려주세요.</div>';
       }
     }
 
@@ -324,6 +340,7 @@ const characterCount = chuseokContent.characters.length;
 
     document.getElementById('entrySearch')!.addEventListener('input', renderEntries);
     document.getElementById('winnersOnly')!.addEventListener('change', renderEntries);
+    document.getElementById('showPhone')!.addEventListener('change', renderEntries);
     document.getElementById('refreshBtn')!.addEventListener('click', refreshAll);
 
     refreshAll();
