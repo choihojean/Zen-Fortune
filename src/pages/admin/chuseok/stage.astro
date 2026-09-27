@@ -1,0 +1,27 @@
+---
+/**
+ * /admin/chuseok/stage — 타운홀 럭키드로우 무대 (미들웨어로 보호됨).
+ * 연출 영상은 public/chuseok/stage/draw.mp4 에 두면 자동으로 쓰이고, 없으면 정지 이미지 + CSS 연출로 대체된다.
+ */
+import Base from '@/layouts/Base.astro';
+import '@/styles/chuseok.css';
+import '@/styles/chuseok-stage.css';
+import DrawStage from '@/components/chuseok/DrawStage';
+import { chuseokContent } from '@/lib/chuseok/content';
+
+const characters = chuseokContent.characters.map((c) => ({ id: c.id, name: c.name, emoji: c.emoji, imageUrl: c.imageUrl }));
+const defaultTiers = [
+  { name: '카페 포인트 5만원', count: 1 },
+  { name: '카페 포인트 3만원', count: 3 },
+  { name: '카페 포인트 1만원', count: 5 },
+];
+---
+<Base title="럭키드로우 무대 · Junior Board Console" bodyClass="chuseok-body stage-body">
+  <DrawStage
+    client:load
+    characters={characters}
+    defaultTiers={defaultTiers}
+    idleImage="/chuseok/stage/idle.webp"
+    drawVideo="/chuseok/stage/draw.mp4"
+  />
+</Base>
