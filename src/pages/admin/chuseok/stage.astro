@@ -2,6 +2,8 @@
 /**
  * /admin/chuseok/stage — 타운홀 럭키드로우 무대 (미들웨어로 보호됨).
  * 연출 영상은 public/chuseok/stage/draw.mp4 에 두면 자동으로 쓰이고, 없으면 정지 이미지 + CSS 연출로 대체된다.
+ * 당첨자는 송편 위에 이름으로 표시된다 (등급 순서대로 금·은·동). 송편 그림은 public/chuseok/stage/songpyeon-{gold,silver,bronze}.png
+ * (투명 배경, 정면 반달 모양, 가로 5:3 비율) 이 있으면 그 이미지를, 없으면 SVG 로 그린다.
  */
 import Base from '@/layouts/Base.astro';
 import '@/styles/chuseok.css';

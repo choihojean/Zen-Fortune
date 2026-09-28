@@ -52,6 +52,51 @@ type Phase = 'idle' | 'gathering' | 'reveal' | 'settled';
 type Mode = 'setup' | 'stage';
 
 const MEDALS = ['🥇', '🥈', '🥉', '🎁', '🎁', '🎁'];
+/** 등급 순서 → 송편 색. 금 1 · 은 3 · 동 5 처럼 위에서 아래로. 4등급 이후는 동. */
+const TONES = ['gold', 'silver', 'bronze'] as const;
+type Tone = (typeof TONES)[number];
+const toneOf = (tierIndex: number): Tone => TONES[Math.min(tierIndex, TONES.length - 1)];
+const TONE_LABEL: Record<Tone, string> = { gold: '금 송편', silver: '은 송편', bronze: '동 송편' };
+const TONE_COLORS: Record<Tone, { light: string; base: string; deep: string }> = {
+  gold: { light: '#fff1b8', base: '#f4c86a', deep: '#c98f2a' },
+  silver: { light: '#ffffff', base: '#d9dee8', deep: '#8d97a8' },
+  bronze: { light: '#f5c9a4', base: '#d18a52', deep: '#8f5426' },
+};
+
+/**
+ * 송편 그림. /chuseok/stage/songpyeon-<tone>.png 가 있으면 그 이미지를, 없으면 SVG 로 그린다.
+ * 이미지는 투명 배경 PNG, 정면에서 본 반달 모양, 가로가 긴 비율(약 5:3) 을 권장.
+ */
+function SongpyeonArt({ tone }: { tone: Tone }) {
+  const [imgOk, setImgOk] = useState(true);
+  const c = TONE_COLORS[tone];
+  if (imgOk) {
+    return <img className="st-sp-img" src={`/chuseok/stage/songpyeon-${tone}.png`} alt="" onError={() => setImgOk(false)} />;
+  }
+  const id = `sp-${tone}`;
+  return (
+    <svg className="st-sp-svg" viewBox="0 0 200 130" aria-hidden="true">
+      <defs>
+        <radialGradient id={`${id}-body`} cx="0.42" cy="0.3" r="0.8">
+          <stop offset="0" stopColor={c.light} />
+          <stop offset="0.55" stopColor={c.base} />
+          <stop offset="1" stopColor={c.deep} />
+        </radialGradient>
+        <linearGradient id={`${id}-rim`} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor={c.deep} stopOpacity="0" />
+          <stop offset="1" stopColor={c.deep} stopOpacity="0.55" />
+        </linearGradient>
+      </defs>
+      <ellipse cx="100" cy="118" rx="82" ry="9" fill="rgba(0,0,0,0.28)" />
+      <path d="M14 112 C 30 30, 170 30, 186 112 Z" fill={`url(#${id}-body)`} />
+      <path d="M14 112 C 30 30, 170 30, 186 112 Z" fill={`url(#${id}-rim)`} />
+      <path d="M22 108 C 40 60, 90 44, 100 44" fill="none" stroke={c.deep} strokeOpacity="0.35" strokeWidth="3" strokeLinecap="round" />
+      <path d="M100 44 C 110 44, 160 60, 178 108" fill="none" stroke={c.deep} strokeOpacity="0.35" strokeWidth="3" strokeLinecap="round" />
+      <ellipse cx="72" cy="66" rx="18" ry="9" fill="#fff" fillOpacity="0.55" transform="rotate(-20 72 66)" />
+      <circle cx="150" cy="58" r="4" fill="#fff" fillOpacity="0.8" />
+    </svg>
+  );
+}
 const FALLBACK_GATHER_MS = 4500;
 const TIER_HOLD_MS = 6000;
 const SETTLE_DELAY_MS = 1200;
@@ -521,24 +566,27 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
             const visible = orderIdx < revealedTiers;
             const isLatest = phase === 'reveal' && orderIdx === revealedTiers - 1;
             return (
-              <section key={g.tier.name} className={`st-row ${visible ? 'is-visible' : ''} ${isLatest ? 'is-latest' : ''}`} data-size={g.winners.length}>
+              <section
+                key={g.tier.name}
+                className={`st-row st-row-${toneOf(gi)} ${visible ? 'is-visible' : ''} ${isLatest ? 'is-latest' : ''}`}
+                data-size={g.winners.length}
+              >
                 <h2 className="st-row-title">
                   <span className="st-medal">{MEDALS[gi] ?? '🎁'}</span>
-                  {g.tier.name} <small>· {g.winners.length}명</small>
+                  {g.tier.name} <small>· {TONE_LABEL[toneOf(gi)]} {g.winners.length}개</small>
                 </h2>
                 <div className="st-cards">
                   {g.winners.map((w, wi) => {
                     const c = charMap.get(w.characterId);
                     return (
-                      <article key={w.id} className="st-card" style={{ ['--i' as string]: wi }}>
-                        <div className="st-card-img">
-                          {c?.imageUrl ? <img src={c.imageUrl} alt="" /> : <span>{c?.emoji ?? '🌕'}</span>}
+                      <article key={w.id} className="st-sp" style={{ ['--i' as string]: wi }}>
+                        <div className="st-sp-art">
+                          <SongpyeonArt tone={toneOf(gi)} />
+                          <div className="st-sp-name">{w.name}</div>
                         </div>
-                        <div className="st-card-name">{w.name}</div>
-                        <div className="st-card-meta">
-                          {c?.name ?? w.characterId}
-                          <br />
-                          {maskContact(w.contact)}
+                        <div className="st-sp-meta">
+                          {c?.imageUrl ? <img className="st-sp-avatar" src={c.imageUrl} alt="" /> : <span className="st-sp-avatar">{c?.emoji ?? '🌕'}</span>}
+                          <span>{c?.name ?? w.characterId} · {maskContact(w.contact)}</span>
                         </div>
                       </article>
                     );
