@@ -100,6 +100,8 @@ function SongpyeonArt({ tone }: { tone: Tone }) {
 const FALLBACK_GATHER_MS = 4500;
 const TIER_HOLD_MS = 6000;
 const SETTLE_DELAY_MS = 1200;
+/** 영상 재생 구간 중 이름 롤링을 보여줄 비율. 이후는 숨겨 클라이맥스를 가리지 않는다. */
+const TICKER_HIDE_AT = 0.7;
 
 function maskContact(contact: string): string {
   return contact.replace(/-(\d{3,4})-/, (_m, mid: string) => `-${'*'.repeat(mid.length)}-`);
@@ -157,6 +159,7 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
   const [tickerName, setTickerName] = useState('');
   const [videoOk, setVideoOk] = useState<boolean>(!!drawVideo);
   const [videoEnded, setVideoEnded] = useState(false);
+  const [tickerVisible, setTickerVisible] = useState(true);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const timersRef = useRef<number[]>([]);
@@ -311,6 +314,7 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
     setStageError(null);
     setPhase('gathering');
     setVideoEnded(false);
+    setTickerVisible(true);
     drawPromiseRef.current = requestDraw();
     drawPromiseRef.current.catch(() => {});
 
@@ -333,7 +337,9 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
           if (videoEnded) resolve();
           else {
             const id = window.setInterval(() => {
-              if (videoRef.current?.ended) {
+              const v = videoRef.current;
+              if (v && v.duration > 0) setTickerVisible(v.currentTime < v.duration * TICKER_HIDE_AT);
+              if (v?.ended) {
                 window.clearInterval(id);
                 resolve();
               }
@@ -540,7 +546,7 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
         </div>
       )}
 
-      {phase === 'gathering' && (
+      {phase === 'gathering' && tickerVisible && (
         <div className="st-ticker" aria-live="off">
           <span className="st-ticker-cap">누구일까요…</span>
           <span className="st-ticker-name">{tickerName || '…'}</span>

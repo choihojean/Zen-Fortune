@@ -60,14 +60,14 @@ body.stage-body { margin: 0; overflow: hidden; background: var(--ch-bg); color: 
 
 /* 연출 중 이름 섞기 */
 .st-ticker {
-  position: absolute; left: 50%; top: var(--st-ticker-top, 12vh); transform: translateX(-50%);
-  display: flex; flex-direction: column; align-items: center; gap: 6px;
-  padding: 18px 44px; border-radius: 999px; background: rgba(20, 25, 54, 0.55); backdrop-filter: blur(6px);
+  position: absolute; left: 50%; bottom: var(--st-ticker-bottom, 6vh); transform: translateX(-50%);
+  display: flex; flex-direction: row; align-items: baseline; gap: 18px;
+  padding: 12px 34px; border-radius: 999px; background: rgba(20, 25, 54, 0.55); backdrop-filter: blur(6px);
   box-shadow: 0 0 0 2px rgba(244, 200, 106, 0.4), 0 0 60px rgba(244, 200, 106, 0.25);
   animation: st-fade-in 0.5s ease both;
 }
 .st-ticker-cap { font-size: clamp(14px, 1.2vw, 20px); color: var(--ch-gold); letter-spacing: 0.1em; font-weight: 700; }
-.st-ticker-name { font-family: var(--font-ch-display); font-size: clamp(40px, 5vw, 88px); line-height: 1.1; min-width: 6ch; text-align: center; }
+.st-ticker-name { font-family: var(--font-ch-display); font-size: clamp(28px, 3.2vw, 56px); line-height: 1.1; min-width: 6ch; text-align: center; }
 
 /* 영상이 없을 때 대체 연출: 송편이 바구니에서 달로 */
 .st-fallback-fx { position: absolute; inset: 0; pointer-events: none; }
