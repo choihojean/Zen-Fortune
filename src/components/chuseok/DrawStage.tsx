@@ -52,15 +52,14 @@ type Phase = 'idle' | 'gathering' | 'reveal' | 'settled';
 type Mode = 'setup' | 'stage';
 
 const MEDALS = ['🥇', '🥈', '🥉', '🎁', '🎁', '🎁'];
-/** 등급 순서 → 송편 색. 금 1 · 은 3 · 동 5 처럼 위에서 아래로. 4등급 이후는 동. */
-const TONES = ['gold', 'silver', 'bronze'] as const;
+/** 등급 순서 → 송편 색. 1등급 흰 · 2등급 분홍 · 3등급 이후 초록. 화면에는 금액·등급을 쓰지 않고 색으로만 구분한다. */
+const TONES = ['white', 'pink', 'green'] as const;
 type Tone = (typeof TONES)[number];
 const toneOf = (tierIndex: number): Tone => TONES[Math.min(tierIndex, TONES.length - 1)];
-const TONE_LABEL: Record<Tone, string> = { gold: '금 송편', silver: '은 송편', bronze: '동 송편' };
 const TONE_COLORS: Record<Tone, { light: string; base: string; deep: string }> = {
-  gold: { light: '#fff1b8', base: '#f4c86a', deep: '#c98f2a' },
-  silver: { light: '#ffffff', base: '#d9dee8', deep: '#8d97a8' },
-  bronze: { light: '#f5c9a4', base: '#d18a52', deep: '#8f5426' },
+  white: { light: '#ffffff', base: '#f3ecdc', deep: '#c9b98f' },
+  pink: { light: '#ffd3d3', base: '#f39a9a', deep: '#c45c66' },
+  green: { light: '#a9c98a', base: '#6f9a4f', deep: '#3f6a2c' },
 };
 
 /**
@@ -98,14 +97,12 @@ function SongpyeonArt({ tone }: { tone: Tone }) {
   );
 }
 const FALLBACK_GATHER_MS = 4500;
-const TIER_HOLD_MS = 6000;
 const SETTLE_DELAY_MS = 1200;
+/** 결과 원형 배치 반지름 (화면 % 기준). 16:9 에서 타원이 되도록 가로·세로를 따로 둔다. */
+const RING_RX = 36;
+const RING_RY = 34;
 /** 영상 재생 구간 중 이름 롤링을 보여줄 비율. 이후는 숨겨 클라이맥스를 가리지 않는다. */
 const TICKER_HIDE_AT = 0.7;
-
-function maskContact(contact: string): string {
-  return contact.replace(/-(\d{3,4})-/, (_m, mid: string) => `-${'*'.repeat(mid.length)}-`);
-}
 
 function secureRandomInt(maxExclusive: number): number {
   if (maxExclusive <= 1) return 0;
@@ -154,7 +151,6 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
   const [rehearsal, setRehearsal] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
   const [winners, setWinners] = useState<Winner[]>([]);
-  const [revealedTiers, setRevealedTiers] = useState(0); // 낮은 등급부터 몇 개 공개했는지
   const [stageError, setStageError] = useState<string | null>(null);
   const [tickerName, setTickerName] = useState('');
   const [videoOk, setVideoOk] = useState<boolean>(!!drawVideo);
@@ -169,7 +165,15 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
   const existingWinners = useMemo(() => (entries ?? []).filter((e) => e.is_winner), [entries]);
   const totalRequested = tiers.reduce((s, t) => s + Math.max(0, t.count), 0);
   const groups = useMemo(() => groupByTier(winners, tiers), [winners, tiers]);
-  const revealOrder = useMemo(() => groups.slice().reverse(), [groups]); // 낮은 등급 먼저
+  // 원형 배치용 평탄 목록: 1등급부터 시계 방향. 12시 위치가 1등급.
+  const ring = useMemo(() => {
+    const flat = groups.flatMap((g, gi) => g.winners.map((w) => ({ w, tone: toneOf(gi) })));
+    const n = Math.max(1, flat.length);
+    return flat.map((item, i) => {
+      const a = (-90 + (360 / n) * i) * (Math.PI / 180);
+      return { ...item, x: 50 + RING_RX * Math.cos(a), y: 50 + RING_RY * Math.sin(a) };
+    });
+  }, [groups]);
 
   const clearTimers = useCallback(() => {
     for (const t of timersRef.current) window.clearTimeout(t);
@@ -244,7 +248,6 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
     setTiers(validTiers());
     setRehearsal(asRehearsal);
     setWinners([]);
-    setRevealedTiers(0);
     setStageError(null);
     setVideoEnded(false);
     setPhase('idle');
@@ -264,7 +267,6 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
     setStageError(null);
     setMode('stage');
     setPhase('settled');
-    setRevealedTiers(99);
   };
 
   const backToSetup = () => {
@@ -300,14 +302,10 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
     }));
   }, [rehearsal, pool, tiers]);
 
-  const beginReveal = useCallback(
-    (ws: Winner[]) => {
-      setWinners(ws);
-      setPhase('reveal');
-      setRevealedTiers(1);
-    },
-    []
-  );
+  const beginReveal = useCallback((ws: Winner[]) => {
+    setWinners(ws);
+    setPhase('reveal'); // 9개가 한 번에 등장 (짧은 시차만 둔다)
+  }, []);
 
   const startDraw = useCallback(() => {
     if (phase !== 'idle') return;
@@ -367,21 +365,11 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, videoOk, beginReveal, later]);
 
-  // 등급 자동 진행
+  // 등장 애니메이션이 끝나면 정착
   useEffect(() => {
     if (phase !== 'reveal') return;
-    if (revealedTiers >= revealOrder.length) {
-      later(() => setPhase('settled'), SETTLE_DELAY_MS);
-      return;
-    }
-    later(() => setRevealedTiers((n) => n + 1), TIER_HOLD_MS);
-  }, [phase, revealedTiers, revealOrder.length, later]);
-
-  const advance = useCallback(() => {
-    if (phase !== 'reveal') return;
-    clearTimers();
-    setRevealedTiers((n) => n + 1);
-  }, [phase, clearTimers]);
+    later(() => setPhase('settled'), SETTLE_DELAY_MS + ring.length * 90);
+  }, [phase, ring.length, later]);
 
   // 이름 섞기 (연출 중)
   useEffect(() => {
@@ -399,7 +387,6 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
       if (e.code === 'Space' || e.code === 'Enter') {
         e.preventDefault();
         if (phase === 'idle') startDraw();
-        else if (phase === 'reveal') advance();
       } else if (e.code === 'Escape') {
         if (phase === 'idle' || phase === 'settled') backToSetup();
       } else if (e.key === 'f' || e.key === 'F') {
@@ -409,7 +396,7 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, phase, startDraw, advance]);
+  }, [mode, phase, startDraw]);
 
   const toggleFullscreen = () => {
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
@@ -495,7 +482,7 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
                 + 상품 추가
               </button>
               <span className="st-muted">
-                총 {totalRequested}명 추첨 · 위에서 아래로 높은 등급, 화면은 낮은 등급부터 공개
+                총 {totalRequested}명 추첨 · 화면엔 금액 없이 송편 색으로만 구분 (1등급 흰색 · 2등급 분홍 · 3등급 초록)
               </span>
             </div>
           </section>
@@ -508,7 +495,7 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
               실제 추첨 무대 열기
             </button>
             <p className="st-note">
-              무대에서 <kbd>Space</kbd> 추첨 시작 · <kbd>Space</kbd> 다음 등급 바로 공개 · <kbd>F</kbd> 전체화면 · <kbd>Esc</kbd> 설정으로
+              무대에서 <kbd>Space</kbd> 추첨 시작 · 영상이 끝나면 9개가 한 번에 원형으로 등장 · <kbd>F</kbd> 전체화면 · <kbd>Esc</kbd> 설정으로
             </p>
           </section>
         </div>
@@ -558,7 +545,7 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
           <p className="st-idle-eyebrow">주니어보드 · 한가위 이벤트</p>
           <h1 className="st-idle-title">한가위 럭키드로우</h1>
           <p className="st-idle-sub">
-            응모 <b>{pool.length}</b>명 · 상품 {tiers.map((t) => `${t.name} ${t.count}명`).join(' · ')}
+            응모 <b>{pool.length}</b>명
           </p>
           <p className="st-hint">Space 키를 누르면 추첨이 시작됩니다</p>
           {stageError && <p className="st-error st-error-stage">{stageError}</p>}
@@ -566,39 +553,24 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
       )}
 
       {showCards && (
-        <div className="st-podium">
-          {groups.map((g, gi) => {
-            const orderIdx = revealOrder.findIndex((r) => r.tier.name === g.tier.name);
-            const visible = orderIdx < revealedTiers;
-            const isLatest = phase === 'reveal' && orderIdx === revealedTiers - 1;
+        <div className="st-ring">
+          {ring.map(({ w, tone, x, y }, i) => {
+            const c = charMap.get(w.characterId);
             return (
-              <section
-                key={g.tier.name}
-                className={`st-row st-row-${toneOf(gi)} ${visible ? 'is-visible' : ''} ${isLatest ? 'is-latest' : ''}`}
-                data-size={g.winners.length}
+              <article
+                key={w.id}
+                className={`st-sp st-sp-${tone}`}
+                style={{ ['--i' as string]: i, ['--x' as string]: `${x}%`, ['--y' as string]: `${y}%` }}
               >
-                <h2 className="st-row-title">
-                  <span className="st-medal">{MEDALS[gi] ?? '🎁'}</span>
-                  {g.tier.name} <small>· {TONE_LABEL[toneOf(gi)]} {g.winners.length}개</small>
-                </h2>
-                <div className="st-cards">
-                  {g.winners.map((w, wi) => {
-                    const c = charMap.get(w.characterId);
-                    return (
-                      <article key={w.id} className="st-sp" style={{ ['--i' as string]: wi }}>
-                        <div className="st-sp-art">
-                          <SongpyeonArt tone={toneOf(gi)} />
-                          <div className="st-sp-name">{w.name}</div>
-                        </div>
-                        <div className="st-sp-meta">
-                          {c?.imageUrl ? <img className="st-sp-avatar" src={c.imageUrl} alt="" /> : <span className="st-sp-avatar">{c?.emoji ?? '🌕'}</span>}
-                          <span>{c?.name ?? w.characterId} · {maskContact(w.contact)}</span>
-                        </div>
-                      </article>
-                    );
-                  })}
+                <div className="st-sp-art">
+                  <SongpyeonArt tone={tone} />
+                  <div className="st-sp-name">{w.name}</div>
                 </div>
-              </section>
+                <div className="st-sp-meta">
+                  {c?.imageUrl ? <img className="st-sp-avatar" src={c.imageUrl} alt="" /> : <span className="st-sp-avatar">{c?.emoji ?? '🌕'}</span>}
+                  <span>{c?.name ?? w.characterId}</span>
+                </div>
+              </article>
             );
           })}
         </div>
@@ -609,7 +581,6 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
           {rehearsal ? '리허설 종료 · 저장되지 않았습니다' : '당첨을 축하합니다 🎉'} · Esc 설정으로
         </p>
       )}
-      {phase === 'reveal' && <p className="st-hint st-hint-bottom">Space 다음 등급</p>}
 
       {rehearsal && <div className="st-rehearsal-badge">리허설 · 저장 안 됨</div>}
 

@@ -3,7 +3,7 @@
  * /admin/chuseok/stage — 타운홀 럭키드로우 무대 (미들웨어로 보호됨).
  * 연출 영상 public/chuseok/stage/draw.mp4 (H.264, 15s). idle.jpg 는 영상의 첫 프레임이라 대기 → 재생이 끊김 없이 이어지고,
  * 영상이 송편으로 화면을 덮으며 끝나므로 공개 배경(revealImage)은 13초 환호 장면(reveal.jpg)으로 이어 준다. 영상이 없으면 정지 이미지 + CSS 연출로 대체.
- * 당첨자는 송편 위에 이름으로 표시된다 (등급 순서대로 금·은·동). 송편 그림은 public/chuseok/stage/songpyeon-{gold,silver,bronze}.png
+ * 당첨자는 송편 9개를 원형으로 놓고 그 위에 이름만 표시한다 (1등급 흰 · 2등급 분홍 · 3등급 초록, 금액·연락처 없음). 송편 그림은 public/chuseok/stage/songpyeon-{white,pink,green}.png
  * (투명 배경, 정면 반달 모양, 가로 5:3 비율) 이 있으면 그 이미지를, 없으면 SVG 로 그린다.
  */
 import Base from '@/layouts/Base.astro';
