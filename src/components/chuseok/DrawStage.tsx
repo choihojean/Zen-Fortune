@@ -99,7 +99,7 @@ function SongpyeonArt({ tone }: { tone: Tone }) {
 const FALLBACK_GATHER_MS = 4500;
 const SETTLE_DELAY_MS = 1200;
 /** 결과 원형 배치 반지름 (화면 % 기준). 16:9 에서 타원이 되도록 가로·세로를 따로 둔다. */
-const RING_RX = 36;
+const RING_RX = 37;
 const RING_RY = 34;
 /** 영상 재생 구간 중 이름 롤링을 보여줄 비율. 이후는 숨겨 클라이맥스를 가리지 않는다. */
 const TICKER_HIDE_AT = 0.7;
@@ -533,7 +533,7 @@ export default function DrawStage({ characters, defaultTiers, idleImage, drawVid
         </div>
       )}
 
-      {phase === 'gathering' && tickerVisible && (
+      {phase === 'gathering' && !videoOk && tickerVisible && (
         <div className="st-ticker" aria-live="off">
           <span className="st-ticker-cap">누구일까요…</span>
           <span className="st-ticker-name">{tickerName || '…'}</span>
