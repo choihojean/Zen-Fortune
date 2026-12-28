@@ -2,8 +2,9 @@
 /**
  * /admin/auroradio — 오로라디오 럭키드로우 무대 (미들웨어로 보호됨, 서버·DB 를 쓰지 않는다).
  * 명단은 운영자가 붙여 넣고 브라우저 안에서 추첨한다. 명단과 마지막 결과는 그 브라우저의 localStorage 에만 남는다.
- * 연출 영상을 public/auroradio/stage/draw.mp4 에 두면 자동으로 쓰이고, 없으면 필름 카운트다운으로 대체된다.
- * 영상이 끝나면 마지막 프레임 위로 엔딩 크레딧처럼 당첨자 이름이 올라와 가운데에서 멈춘다.
+ * 영상·음원은 public/auroradio/stage/ 에 둔다: idle.mp4(대기, 반복) + lobby.wav(대기 음악, 반복),
+ * show.mp4(Space 로 시작하는 본편) + main.wav(본편 음악, 1회), credits.mp4(엔딩 크레딧 배경, 반복).
+ * 본편이 끝나면 크레딧 영상 위로 축하 멘트와 당첨자 이름이 올라와 가운데에서 멈춘다. 본편 영상이 없으면 필름 카운트다운으로 대체.
  */
 import Base from '@/layouts/Base.astro';
 import '@/styles/auroradio-stage.css';
@@ -16,6 +17,10 @@ const defaultTiers = [{ name: '', count: 5 }];
     client:load
     title="오로라디오"
     defaultTiers={defaultTiers}
-    drawVideo="/auroradio/stage/draw.mp4"
+    idleVideo="/auroradio/stage/idle.mp4"
+    idleAudio="/auroradio/stage/lobby.wav"
+    drawVideo="/auroradio/stage/show.mp4"
+    drawAudio="/auroradio/stage/main.wav"
+    creditsVideo="/auroradio/stage/credits.mp4"
   />
 </Base>

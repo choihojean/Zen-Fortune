@@ -3,23 +3,28 @@ import { drawCredits, normalizeTiers, parseRoster, type CreditWinner } from '@/l
 import type { PrizeTier } from '@/lib/chuseok/draw';
 
 /**
- * 오로라디오 럭키드로우 무대 — 영화 컨셉.
- * 흐름: 설정(명단 입력) → 대기(타이틀 카드) → 영상 재생 → 엔딩 크레딧(당첨자 이름이 아래에서 올라와 멈춤)
+ * 오로라디오 럭키드로우 무대 — 영화관 컨셉.
+ * 흐름: 설정(명단 입력) → 대기(거리 영상 반복 + 로비 음악) → Space → 본편 영상 + 본편 음악
+ *       → 엔딩 크레딧(금빛 영상 반복 위로 축하 멘트와 당첨자 이름이 올라와 가운데에서 멈춤)
  * 서버를 쓰지 않는다. 명단과 마지막 결과는 이 브라우저의 localStorage 에만 남는다.
  */
 
 interface Props {
   title: string;
-  /** 추첨 연출 영상. 없거나 로드에 실패하면 필름 카운트다운으로 대체. */
+  /** 대기 화면에서 반복되는 영상. 없으면 타이틀 카드만. */
+  idleVideo?: string;
+  /** 대기 화면에서 반복되는 음악. */
+  idleAudio?: string;
+  /** Space 를 누르면 한 번 재생되는 본편 영상. 없거나 로드에 실패하면 필름 카운트다운으로 대체. */
   drawVideo?: string;
-  /** 대기 화면 배경 (보통 영상 첫 프레임). 없으면 타이틀 카드만. */
-  idleImage?: string;
-  /** 크레딧 배경. 없으면 영상 마지막 프레임을 그대로 둔다. */
-  creditsImage?: string;
-  /** 영상이 끝나기 몇 초 전부터 크레딧을 올릴지. 영상 자체에 엔딩 크레딧 장면이 있을 때 맞춘다. */
-  creditsLeadSec?: number;
+  /** 본편 시작과 함께 한 번 재생되는 음악 (크레딧까지 이어진다). */
+  drawAudio?: string;
+  /** 크레딧 배경으로 반복되는 영상. 없으면 본편 마지막 프레임을 그대로 둔다. */
+  creditsVideo?: string;
   /** 크레딧 뒤 배경을 얼마나 어둡게 덮을지 (0~1). */
   creditsDim?: number;
+  /** 축하 멘트 기본값. 설정 화면에서 바꿀 수 있다. */
+  defaultMessage?: string;
   defaultTiers: PrizeTier[];
 }
 
@@ -31,7 +36,10 @@ type SavedResult = { at: string; tiers: PrizeTier[]; winners: CreditWinner[]; po
 const ROSTER_KEY = 'jb-auroradio-roster';
 const TIERS_KEY = 'jb-auroradio-tiers';
 const RESULT_KEY = 'jb-auroradio-last-result';
+const MESSAGE_KEY = 'jb-auroradio-message';
 const FALLBACK_PLAY_MS = 4200;
+/** 본편이 시작되면 로비 음악을 이 시간에 걸쳐 줄인다 (초). */
+const IDLE_AUDIO_FADE_SEC = 1.7;
 /** 크레딧이 올라오는 속도: 1초에 화면 높이의 몇 % */
 const ROLL_VH_PER_SEC = 17;
 
@@ -64,16 +72,19 @@ function fmtTime(iso: string): string {
 
 export default function CreditsStage({
   title,
+  idleVideo,
+  idleAudio,
   drawVideo,
-  idleImage,
-  creditsImage,
-  creditsLeadSec = 0,
-  creditsDim = 0.72,
+  drawAudio,
+  creditsVideo,
+  creditsDim = 0,
+  defaultMessage = '당첨을 축하합니다',
   defaultTiers,
 }: Props) {
   const [mode, setMode] = useState<Mode>('setup');
   const [rosterText, setRosterText] = useState('');
   const [tiers, setTiers] = useState<PrizeTier[]>(defaultTiers);
+  const [message, setMessage] = useState(defaultMessage);
   const [lastResult, setLastResult] = useState<SavedResult | null>(null);
   const [hydrated, setHydrated] = useState(false);
 
@@ -82,9 +93,15 @@ export default function CreditsStage({
   const [winners, setWinners] = useState<CreditWinner[]>([]);
   const [stageTiers, setStageTiers] = useState<PrizeTier[]>(defaultTiers);
   const [videoOk, setVideoOk] = useState<boolean>(!!drawVideo);
+  const [showStarted, setShowStarted] = useState(false);
+  const [muted, setMuted] = useState(false);
   const [rollSec, setRollSec] = useState(6);
 
   const videoRef = useRef<HTMLVideoElement>(null);
+  const idleVideoRef = useRef<HTMLVideoElement>(null);
+  const creditsVideoRef = useRef<HTMLVideoElement>(null);
+  const idleAudioRef = useRef<HTMLAudioElement>(null);
+  const drawAudioRef = useRef<HTMLAudioElement>(null);
   const rollRef = useRef<HTMLDivElement>(null);
   const timersRef = useRef<number[]>([]);
 
@@ -97,6 +114,8 @@ export default function CreditsStage({
     setRosterText(load<string>(ROSTER_KEY) ?? '');
     const t = load<PrizeTier[]>(TIERS_KEY);
     if (Array.isArray(t) && t.length > 0) setTiers(t);
+    const m = load<string>(MESSAGE_KEY);
+    if (typeof m === 'string' && m.trim()) setMessage(m);
     setLastResult(load<SavedResult>(RESULT_KEY));
     setHydrated(true);
   }, []);
@@ -106,6 +125,9 @@ export default function CreditsStage({
   useEffect(() => {
     if (hydrated) save(TIERS_KEY, tiers);
   }, [tiers, hydrated]);
+  useEffect(() => {
+    if (hydrated) save(MESSAGE_KEY, message);
+  }, [message, hydrated]);
 
   const clearTimers = useCallback(() => {
     for (const t of timersRef.current) {
@@ -162,10 +184,46 @@ export default function CreditsStage({
 
   const backToSetup = useCallback(() => {
     clearTimers();
-    videoRef.current?.pause();
+    for (const m of [videoRef.current, idleVideoRef.current, creditsVideoRef.current, idleAudioRef.current, drawAudioRef.current]) m?.pause();
     setMode('setup');
     setPhase('idle');
   }, [clearTimers]);
+
+  // 단계에 맞춰 대기 영상·로비 음악·크레딧 영상을 돌린다.
+  // 음악은 "무대 열기" 버튼 클릭 이후라 브라우저 자동재생 제한에 걸리지 않는다.
+  useEffect(() => {
+    if (mode !== 'stage') return;
+    const quiet = (p: Promise<void> | undefined) => p?.catch(() => {});
+    if (phase === 'idle') {
+      setShowStarted(false);
+      const v = idleVideoRef.current;
+      if (v) {
+        v.currentTime = 0;
+        quiet(v.play());
+      }
+      const a = idleAudioRef.current;
+      if (a) {
+        a.volume = 1;
+        a.currentTime = 0;
+        quiet(a.play());
+      }
+      const d = drawAudioRef.current;
+      if (d) {
+        d.pause();
+        d.currentTime = 0;
+      }
+    }
+    if (phase === 'credits' || phase === 'settled') {
+      idleAudioRef.current?.pause();
+      idleVideoRef.current?.pause();
+      const c = creditsVideoRef.current;
+      if (c && c.paused) quiet(c.play());
+    }
+  }, [mode, phase]);
+
+  useEffect(() => {
+    for (const a of [idleAudioRef.current, drawAudioRef.current]) if (a) a.muted = muted;
+  }, [muted, mode]);
 
   // ── 무대 ─────────────────────────────
   const startDraw = useCallback(() => {
@@ -185,9 +243,16 @@ export default function CreditsStage({
       v.currentTime = 0;
       v.play().catch(() => setVideoOk(false));
     }
+    const music = drawAudioRef.current;
+    if (music) {
+      music.currentTime = 0;
+      music.play().catch(() => {});
+    }
+    const c = creditsVideoRef.current;
+    if (c) c.currentTime = 0;
   }, [phase, roster.entries, stageTiers, rehearsal, videoOk]);
 
-  // 영상이 끝나면(또는 끝나기 creditsLeadSec 초 전) 크레딧으로
+  // 본편이 끝나면 크레딧으로
   useEffect(() => {
     if (phase !== 'playing') return;
     if (!videoOk) {
@@ -198,23 +263,30 @@ export default function CreditsStage({
     const id = window.setInterval(() => {
       const v = videoRef.current;
       if (!v) return;
-      const nearEnd = v.duration > 0 && v.currentTime >= v.duration - creditsLeadSec;
-      if (v.ended || nearEnd) {
+      // 로비 음악은 본편 시작과 함께 서서히 줄인다
+      const jazz = idleAudioRef.current;
+      if (jazz && !jazz.paused) {
+        jazz.volume = Math.max(0, 1 - v.currentTime / IDLE_AUDIO_FADE_SEC);
+        if (v.currentTime > IDLE_AUDIO_FADE_SEC) jazz.pause();
+      }
+      if (v.ended) {
         window.clearInterval(id);
         setPhase('credits');
       }
-    }, 100);
+    }, 50);
     timersRef.current.push(id);
     return () => window.clearInterval(id);
-  }, [phase, videoOk, creditsLeadSec]);
+  }, [phase, videoOk]);
 
   // 크레딧 길이에 맞춰 올라오는 시간을 정하고, 다 올라오면 정착
   useLayoutEffect(() => {
     if (phase !== 'credits') return;
     const block = rollRef.current;
     const vh = window.innerHeight;
-    const distance = vh / 2 + (block?.offsetHeight ?? vh / 2) / 2;
-    const sec = Math.min(24, Math.max(4, distance / ((ROLL_VH_PER_SEC / 100) * vh)));
+    // 크레딧 창 아래 끝에서 시작해 창 가운데에서 멈춘다
+    const windowH = block?.parentElement?.offsetHeight ?? vh;
+    const distance = windowH / 2 + (block?.offsetHeight ?? windowH / 2) / 2;
+    const sec = Math.min(24, Math.max(3.5, distance / ((ROLL_VH_PER_SEC / 100) * vh)));
     setRollSec(sec);
     const t = window.setTimeout(() => setPhase('settled'), sec * 1000 + 300);
     timersRef.current.push(t);
@@ -234,8 +306,10 @@ export default function CreditsStage({
         if (phase === 'idle') startDraw();
       } else if (e.code === 'Escape') {
         if (phase === 'idle' || phase === 'settled') backToSetup();
-      } else if (e.key === 'f' || e.key === 'F') {
+      } else if (e.code === 'KeyF') {
         toggleFullscreen();
+      } else if (e.code === 'KeyM') {
+        setMuted((m) => !m);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -304,6 +378,18 @@ export default function CreditsStage({
             </div>
           </section>
 
+          <section className="ar-block">
+            <h2>축하 멘트</h2>
+            <input
+              className="ar-input ar-input-wide"
+              value={message}
+              maxLength={40}
+              placeholder={defaultMessage}
+              onChange={(e) => setMessage(e.target.value)}
+            />
+            <p className="ar-meta ar-muted">엔딩 크레딧에서 당첨자 이름 위에 표시됩니다.</p>
+          </section>
+
           {lastResult && (
             <section className="ar-block">
               <h2>지난 추첨 결과</h2>
@@ -329,7 +415,7 @@ export default function CreditsStage({
               추첨 무대 열기
             </button>
             <p className="ar-note">
-              무대에서 <kbd>Space</kbd> 추첨 시작 · 영상이 끝나면 엔딩 크레딧에 당첨자 이름이 올라옵니다 · <kbd>F</kbd> 전체화면 · <kbd>Esc</kbd> 설정으로
+              무대에서 <kbd>Space</kbd> 상영 시작 · 본편이 끝나면 엔딩 크레딧에 당첨자 이름이 올라옵니다 · <kbd>M</kbd> 음소거 · <kbd>F</kbd> 전체화면 · <kbd>Esc</kbd> 설정으로
             </p>
           </section>
         </div>
@@ -342,36 +428,49 @@ export default function CreditsStage({
   const groups = stageTiers
     .map((tier, i) => ({ tier, list: winners.filter((w) => w.prize === `tier-${i}`) }))
     .filter((g) => g.list.length > 0);
-  const lineCount = winners.length + groups.length * 1.8 + 3;
-  const showVideo = videoOk && (phase === 'playing' || (showCredits && !creditsImage));
+  const roleCount = groups.filter((g) => g.tier.name).length;
+  const twoCols = winners.length > 10;
+  const lineCount = (twoCols ? Math.ceil(winners.length / 2) : winners.length) + roleCount * 1.1 + 2.2;
+  // 본편이 실제로 그려지기 시작할 때까지는 대기 영상을 남겨 검은 화면이 끼지 않게 한다
+  const showOnScreen = videoOk && (phase === 'playing' ? showStarted : showCredits && !creditsVideo);
+  const idleOnScreen = phase === 'idle' || (phase === 'playing' && videoOk && !showStarted);
 
   return (
-    <div className={`ar-stage is-${phase}`} style={{ ['--ar-dim' as string]: creditsDim, ['--ar-lines' as string]: lineCount }}>
-      {idleImage && phase === 'idle' && <img className="ar-bg" src={idleImage} alt="" aria-hidden="true" />}
-      {creditsImage && showCredits && <img className="ar-bg" src={creditsImage} alt="" aria-hidden="true" />}
+    <div className={`ar-stage is-${phase} ${idleVideo ? 'has-idle-video' : ''}`} style={{ ['--ar-dim' as string]: creditsDim, ['--ar-lines' as string]: lineCount }}>
+      {idleVideo && <video ref={idleVideoRef} className={`ar-video ${idleOnScreen ? 'is-visible' : ''}`} src={idleVideo} muted loop playsInline preload="auto" />}
       {drawVideo && (
         <video
           ref={videoRef}
-          className={`ar-video ${showVideo ? 'is-visible' : ''}`}
+          className={`ar-video ${showOnScreen ? 'is-visible' : ''}`}
           src={drawVideo}
+          muted
           preload="auto"
           playsInline
           onError={() => setVideoOk(false)}
+          onPlaying={() => setShowStarted(true)}
         />
       )}
+      {creditsVideo && <video ref={creditsVideoRef} className={`ar-video ${showCredits ? 'is-visible' : ''}`} src={creditsVideo} muted loop playsInline preload="auto" />}
+      {idleAudio && <audio ref={idleAudioRef} src={idleAudio} loop preload="auto" />}
+      {drawAudio && <audio ref={drawAudioRef} src={drawAudio} preload="auto" />}
       <div className="ar-dim" aria-hidden="true" />
-      <div className="ar-vignette" aria-hidden="true" />
+      {!idleVideo && <div className="ar-vignette" aria-hidden="true" />}
 
-      {phase === 'idle' && (
-        <div className="ar-title-card">
-          <p className="ar-eyebrow">Lucky Draw</p>
-          <h1 className="ar-title">{title}</h1>
-          <p className="ar-title-sub">
-            응모 <b>{roster.entries.length}</b>명 · 당첨 {stageTiers.reduce((s, t) => s + t.count, 0)}명
+      {phase === 'idle' &&
+        (idleVideo ? (
+          <p className="ar-hint ar-hint-bottom ar-hint-pill">
+            응모 {roster.entries.length}명 · Space 키를 누르면 상영이 시작됩니다{muted ? ' · 음소거' : ''}
           </p>
-          <p className="ar-hint">Space 키를 누르면 상영이 시작됩니다</p>
-        </div>
-      )}
+        ) : (
+          <div className="ar-title-card">
+            <p className="ar-eyebrow">Lucky Draw</p>
+            <h1 className="ar-title">{title}</h1>
+            <p className="ar-title-sub">
+              응모 <b>{roster.entries.length}</b>명 · 당첨 {stageTiers.reduce((s, t) => s + t.count, 0)}명
+            </p>
+            <p className="ar-hint">Space 키를 누르면 상영이 시작됩니다</p>
+          </div>
+        ))}
 
       {phase === 'playing' && !videoOk && (
         <div className="ar-leader" aria-hidden="true">
@@ -383,15 +482,16 @@ export default function CreditsStage({
       )}
 
       {showCredits && (
+        <div className="ar-roll-window">
         <div
           ref={rollRef}
           className={`ar-roll ${phase === 'settled' ? 'is-settled' : ''}`}
           style={{ ['--ar-roll-sec' as string]: `${rollSec}s` }}
         >
-          <p className="ar-roll-eyebrow">{title} · Lucky Draw</p>
-          <h2 className="ar-roll-head">당첨을 축하합니다</h2>
+          <p className="ar-roll-eyebrow">Aurora Cinema · Lucky Draw</p>
+          <h2 className="ar-roll-head">{message.trim() || defaultMessage}</h2>
           {groups.map((g, gi) => (
-            <section className="ar-roll-group" key={gi} data-cols={g.list.length > 10 ? 2 : 1}>
+            <section className="ar-roll-group" key={gi} data-cols={twoCols ? 2 : 1}>
               {g.tier.name && <h3 className="ar-roll-role">{g.tier.name}</h3>}
               <ul className="ar-roll-names">
                 {g.list.map((w) => (
@@ -403,6 +503,7 @@ export default function CreditsStage({
               </ul>
             </section>
           ))}
+        </div>
         </div>
       )}
 
