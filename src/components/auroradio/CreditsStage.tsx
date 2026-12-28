@@ -21,6 +21,8 @@ interface Props {
   drawAudio?: string;
   /** 크레딧 배경으로 반복되는 영상. 없으면 본편 마지막 프레임을 그대로 둔다. */
   creditsVideo?: string;
+  /** creditsVideo 를 불러오지 못했을 때 대신 쓸 영상 (외부 저장소 장애 대비). */
+  creditsVideoFallback?: string;
   /** 크레딧 뒤 배경을 얼마나 어둡게 덮을지 (0~1). */
   creditsDim?: number;
   /** 축하 멘트 기본값. 설정 화면에서 바꿀 수 있다. */
@@ -76,7 +78,8 @@ export default function CreditsStage({
   idleAudio,
   drawVideo,
   drawAudio,
-  creditsVideo,
+  creditsVideo: creditsVideoProp,
+  creditsVideoFallback,
   creditsDim = 0,
   defaultMessage = '당첨을 축하합니다',
   defaultTiers,
@@ -94,6 +97,7 @@ export default function CreditsStage({
   const [stageTiers, setStageTiers] = useState<PrizeTier[]>(defaultTiers);
   const [videoOk, setVideoOk] = useState<boolean>(!!drawVideo);
   const [showStarted, setShowStarted] = useState(false);
+  const [creditsVideo, setCreditsVideo] = useState(creditsVideoProp);
   const [muted, setMuted] = useState(false);
   const [rollSec, setRollSec] = useState(6);
 
@@ -220,6 +224,12 @@ export default function CreditsStage({
       if (c && c.paused) quiet(c.play());
     }
   }, [mode, phase]);
+
+  // 크레딧 도중에 대체 영상으로 바뀌면 새 영상을 이어서 재생한다
+  useEffect(() => {
+    if (mode === 'stage' && (phase === 'credits' || phase === 'settled')) creditsVideoRef.current?.play().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [creditsVideo]);
 
   useEffect(() => {
     for (const a of [idleAudioRef.current, drawAudioRef.current]) if (a) a.muted = muted;
@@ -450,7 +460,7 @@ export default function CreditsStage({
           onPlaying={() => setShowStarted(true)}
         />
       )}
-      {creditsVideo && <video ref={creditsVideoRef} className={`ar-video ${showCredits ? 'is-visible' : ''}`} src={creditsVideo} muted loop playsInline preload="auto" />}
+      {creditsVideo && <video ref={creditsVideoRef} className={`ar-video ${showCredits ? 'is-visible' : ''}`} src={creditsVideo} muted loop playsInline preload="auto" onError={() => setCreditsVideo((cur) => (cur !== creditsVideoFallback ? creditsVideoFallback : cur))} />}
       {idleAudio && <audio ref={idleAudioRef} src={idleAudio} loop preload="auto" />}
       {drawAudio && <audio ref={drawAudioRef} src={drawAudio} preload="auto" />}
       <div className="ar-dim" aria-hidden="true" />
