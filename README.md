@@ -20,12 +20,12 @@ src/
 │   │   └── result/[id].astro       ← 캐릭터 결과 + 럭키드로우 응모 (EntryForm 아일랜드)
 │   ├── admin/
 │   │   ├── login.astro · index.astro
-│   │   ├── chuseok.astro           ← 참여 현황·분포·응모자·CSV·추첨
+│   │   ├── chuseok.astro           ← 참여 현황·분포·응모자·CSV
 │   │   └── quotes.astro · drinks.astro
 │   └── api/
 │       ├── chuseok/complete.ts     ← POST 답변 제출 → 캐릭터 계산·세션 저장
 │       ├── chuseok/enter.ts        ← POST 럭키드로우 응모 (휴대폰 번호·세션 unique)
-│       ├── admin/chuseok/{stats,entries,entries/[id],draw}.ts
+│       ├── admin/chuseok/{stats,entries,entries/[id],reset}.ts
 │       ├── fortune.ts · like.ts
 │       └── admin/{login,logout,stats,quotes*,drinks*}.ts
 ├── data/chuseok/
