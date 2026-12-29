@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { drawCredits, normalizeTiers, parseRoster, type CreditWinner } from '@/lib/auroradio/roster';
+import { pullState, pushState, type RemoteFailure } from '@/lib/auroradio/remote';
+import type { SavedResult, StateField, StatePatch } from '@/lib/auroradio/state';
 import type { PrizeTier } from '@/lib/chuseok/draw';
 
 /**
@@ -7,7 +9,9 @@ import type { PrizeTier } from '@/lib/chuseok/draw';
  * 페이지를 열면 바로 무대(대기 화면)다. 명단·인원·멘트는 운영자 패널(S 키 또는 ⚙)에서 따로 연다.
  * 흐름: 대기(거리 영상 반복 + 로비 음악) → Space → 본편 영상 + 본편 음악
  *       → 엔딩 크레딧(금빛 영상 반복 위로 축하 멘트와 당첨자 이름이 올라와 가운데에서 멈춤) → R 대기 화면으로
- * 서버를 쓰지 않는다. 명단과 마지막 결과는 이 브라우저의 localStorage 에만 남는다.
+ * 추첨은 브라우저 안에서 한다. 명단·당첨 인원·멘트·마지막 결과는 서버(Supabase)에 저장되어
+ * 어느 기기에서 로그인해도 같은 내용이 보인다. localStorage 는 사본이다: 서버가 안 될 때도 무대는 돌아가고,
+ * 올리지 못한 변경은 표시해 두었다가 다음에 다시 올린다.
  */
 
 interface Props {
@@ -29,16 +33,35 @@ interface Props {
   /** 축하 멘트 기본값. 설정 화면에서 바꿀 수 있다. */
   defaultMessage?: string;
   defaultTiers: PrizeTier[];
+  /** 무대 상태를 읽고 쓰는 API 주소. */
+  stateEndpoint?: string;
 }
 
 type Phase = 'idle' | 'playing' | 'credits' | 'settled';
 
-type SavedResult = { at: string; tiers: PrizeTier[]; winners: CreditWinner[]; poolSize: number };
+/** 서버 저장 상태. loading: 처음 불러오는 중 · synced: 서버와 같음 · saving: 올리는 중 · 나머지는 실패 사유 */
+type Sync = 'loading' | 'synced' | 'saving' | RemoteFailure;
+type LocalState = Required<StatePatch>;
+
+const SYNC_TEXT: Record<Sync, string> = {
+  loading: '서버에서 명단을 불러오는 중…',
+  saving: '서버에 저장하는 중…',
+  synced: '서버에 저장됨 · 다른 기기에서 로그인해도 같은 명단과 결과가 보입니다',
+  error: '서버에 연결하지 못했습니다 · 지금 내용은 이 브라우저에만 있습니다',
+  auth: '로그인이 만료되었습니다 · 다시 로그인하면 서버에 저장됩니다',
+  not_ready: '서버 저장소가 아직 없습니다 · 지금은 이 브라우저에만 저장됩니다',
+};
+const STATE_FIELDS: StateField[] = ['rosterText', 'tiers', 'message', 'lastResult'];
 
 const ROSTER_KEY = 'jb-auroradio-roster';
 const TIERS_KEY = 'jb-auroradio-tiers';
 const RESULT_KEY = 'jb-auroradio-last-result';
 const MESSAGE_KEY = 'jb-auroradio-message';
+/** 서버로 아직 올리지 못한 항목 이름들. 다음에 열었을 때 이 항목은 서버 값 대신 이 브라우저 값을 올린다. */
+const UNSYNCED_KEY = 'jb-auroradio-unsynced';
+const SAVE_DEBOUNCE_MS = 700;
+const RETRY_MIN_MS = 3000;
+const RETRY_MAX_MS = 30000;
 const FALLBACK_PLAY_MS = 4200;
 /** 저장된 결과가 있을 때 Space 를 한 번 더 눌러야 새로 추첨한다. 이 시간이 지나면 확인이 풀린다. */
 const REDRAW_ARM_MS = 8000;
@@ -85,6 +108,7 @@ export default function CreditsStage({
   creditsDim = 0,
   defaultMessage = '당첨을 축하합니다',
   defaultTiers,
+  stateEndpoint = '/api/admin/auroradio/state',
 }: Props) {
   const [panelOpen, setPanelOpen] = useState(false);
   const [rosterText, setRosterText] = useState('');
@@ -92,6 +116,7 @@ export default function CreditsStage({
   const [message, setMessage] = useState(defaultMessage);
   const [lastResult, setLastResult] = useState<SavedResult | null>(null);
   const [hydrated, setHydrated] = useState(false);
+  const [sync, setSync] = useState<Sync>('loading');
 
   const [rehearsal, setRehearsal] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
@@ -114,20 +139,124 @@ export default function CreditsStage({
   const drawAudioRef = useRef<HTMLAudioElement>(null);
   const rollRef = useRef<HTMLDivElement>(null);
   const timersRef = useRef<number[]>([]);
+  /** 서버로 올릴 차례를 기다리는 변경 */
+  const pendingRef = useRef<StatePatch | null>(null);
+  const flushingRef = useRef(false);
+  const pulledRef = useRef(false);
+  const saveTimerRef = useRef(0);
+  const retryMsRef = useRef(RETRY_MIN_MS);
+  const pullRef = useRef<() => void>(() => {});
+  const latestRef = useRef<LocalState>({ rosterText: '', tiers: defaultTiers, message: defaultMessage, lastResult: null });
+  latestRef.current = { rosterText, tiers, message, lastResult };
 
   const roster = useMemo(() => parseRoster(rosterText), [rosterText]);
   const cleanTiers = useMemo(() => normalizeTiers(tiers), [tiers]);
   const totalRequested = cleanTiers.reduce((s, t) => s + t.count, 0);
 
-  // 브라우저에 남겨 둔 명단·상품·지난 결과 불러오기
+  // ── 서버 저장 ─────────────────────────────
+  /** 기다리는 변경을 서버로 올린다. 실패하면 되돌려 놓고, 연결 문제면 간격을 늘려 가며 다시 시도한다. */
+  const flush = useCallback(async () => {
+    window.clearTimeout(saveTimerRef.current);
+    if (flushingRef.current || !pendingRef.current) return;
+    flushingRef.current = true;
+    try {
+      while (pendingRef.current) {
+        const patch: StatePatch = pendingRef.current;
+        pendingRef.current = null;
+        setSync('saving');
+        const res = await pushState(stateEndpoint, patch);
+        if (res === 'ok') {
+          retryMsRef.current = RETRY_MIN_MS;
+          continue;
+        }
+        // 올리는 사이에 들어온 더 새 변경이 이기도록 되돌려 놓는다
+        pendingRef.current = { ...patch, ...(pendingRef.current ?? {}) };
+        setSync(res);
+        if (res === 'error') {
+          saveTimerRef.current = window.setTimeout(() => void flush(), retryMsRef.current);
+          retryMsRef.current = Math.min(RETRY_MAX_MS, retryMsRef.current * 2);
+        }
+        return;
+      }
+      drop(UNSYNCED_KEY);
+      setSync('synced');
+      // 처음에 서버 상태를 받지 못한 채 올리기만 했다면, 연결이 된 지금 나머지 항목을 받아 온다
+      if (!pulledRef.current) pullRef.current();
+    } finally {
+      flushingRef.current = false;
+    }
+  }, [stateEndpoint]);
+
+  /** 변경을 서버 저장 대기열에 넣는다. delay 0 이면 바로 올린다 (추첨 결과처럼 잃으면 안 되는 것). */
+  const queue = useCallback(
+    (patch: StatePatch, delay = SAVE_DEBOUNCE_MS) => {
+      pendingRef.current = { ...(pendingRef.current ?? {}), ...patch };
+      save(UNSYNCED_KEY, Object.keys(pendingRef.current));
+      window.clearTimeout(saveTimerRef.current);
+      if (delay <= 0) void flush();
+      else saveTimerRef.current = window.setTimeout(() => void flush(), delay);
+    },
+    [flush],
+  );
+
+  /** 서버 상태를 받아 화면에 반영한다. 이 브라우저에서 아직 올리지 못한 항목은 덮어쓰지 않고 올린다. */
+  const pull = useCallback(async () => {
+    const res = await pullState(stateEndpoint);
+    if (res.kind !== 'ok') {
+      // 올릴 변경이 남아 있으면 그쪽 재시도가 상태를 관리한다
+      if (!pendingRef.current) setSync(res.kind);
+      return;
+    }
+    pulledRef.current = true;
+    const local = latestRef.current;
+    const stale = (load<string[]>(UNSYNCED_KEY) ?? []).filter((k): k is StateField => (STATE_FIELDS as string[]).includes(k));
+    const mine = new Set<StateField>([...stale, ...(Object.keys(pendingRef.current ?? {}) as StateField[])]);
+    const up: StatePatch = {};
+    const keep = <K extends StateField>(k: K) => {
+      up[k] = local[k];
+    };
+    for (const k of stale) keep(k);
+
+    const remote = res.state;
+    if (!remote) {
+      // 서버에 아직 아무것도 없다 → 이 브라우저에 있던 명단·결과를 그대로 올린다
+      if (local.rosterText.trim() || local.lastResult) for (const k of STATE_FIELDS) keep(k);
+    } else {
+      if (!mine.has('rosterText')) {
+        // 서버 명단이 비어 있는데 여기에만 명단이 있으면 지우지 않고 올린다
+        if (remote.rosterText.trim() || !local.rosterText.trim()) setRosterText(remote.rosterText);
+        else keep('rosterText');
+      }
+      if (!mine.has('tiers') && remote.tiers.length > 0) setTiers(remote.tiers);
+      if (!mine.has('message') && remote.message.trim()) setMessage(remote.message);
+      if (!mine.has('lastResult')) setLastResult(remote.lastResult);
+    }
+
+    if (Object.keys(up).length > 0) queue({ ...up, ...(pendingRef.current ?? {}) }, 0);
+    else setSync(pendingRef.current ? 'saving' : 'synced');
+  }, [stateEndpoint, queue]);
+  pullRef.current = () => void pull();
+
+  // 이 브라우저의 사본을 먼저 보여 주고, 곧바로 서버 상태를 받아 온다
   useEffect(() => {
-    setRosterText(load<string>(ROSTER_KEY) ?? '');
+    const r = load<string>(ROSTER_KEY);
     const t = load<PrizeTier[]>(TIERS_KEY);
-    if (Array.isArray(t) && t.length > 0) setTiers(t);
     const m = load<string>(MESSAGE_KEY);
-    if (typeof m === 'string' && m.trim()) setMessage(m);
-    setLastResult(load<SavedResult>(RESULT_KEY));
+    const local: LocalState = {
+      rosterText: typeof r === 'string' ? r : '',
+      tiers: Array.isArray(t) && t.length > 0 ? t : defaultTiers,
+      message: typeof m === 'string' && m.trim() ? m : defaultMessage,
+      lastResult: load<SavedResult>(RESULT_KEY),
+    };
+    setRosterText(local.rosterText);
+    setTiers(local.tiers);
+    setMessage(local.message);
+    setLastResult(local.lastResult);
+    latestRef.current = local;
     setHydrated(true);
+    void pull();
+    return () => window.clearTimeout(saveTimerRef.current);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
   useEffect(() => {
     if (hydrated) save(ROSTER_KEY, rosterText);
@@ -138,6 +267,43 @@ export default function CreditsStage({
   useEffect(() => {
     if (hydrated) save(MESSAGE_KEY, message);
   }, [message, hydrated]);
+  useEffect(() => {
+    if (!hydrated) return;
+    if (lastResult) save(RESULT_KEY, lastResult);
+    else drop(RESULT_KEY);
+  }, [lastResult, hydrated]);
+
+  // 패널을 닫으면 기다리지 않고 바로 올린다
+  useEffect(() => {
+    if (!panelOpen && pendingRef.current) void flush();
+  }, [panelOpen, flush]);
+
+  // 창을 닫거나 떠나는 순간 남은 변경을 마지막으로 한 번 더 보낸다 (실패해도 표시가 남아 다음에 다시 올린다)
+  useEffect(() => {
+    const onHide = () => {
+      if (pendingRef.current) void pushState(stateEndpoint, pendingRef.current, { keepalive: true });
+    };
+    window.addEventListener('pagehide', onHide);
+    return () => window.removeEventListener('pagehide', onHide);
+  }, [stateEndpoint]);
+
+  // 다른 기기에서 바꾼 명단이 보이도록, 대기 화면으로 돌아올 때 서버 상태를 다시 받는다
+  useEffect(() => {
+    if (phase !== 'idle') return;
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && pulledRef.current && !pendingRef.current && !flushingRef.current) void pull();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [phase, pull]);
+
+  const retrySync = () => {
+    if (pendingRef.current) void flush();
+    else {
+      setSync('loading');
+      void pull();
+    }
+  };
 
   const clearTimers = useCallback(() => {
     for (const t of timersRef.current) {
@@ -149,10 +315,23 @@ export default function CreditsStage({
   useEffect(() => () => clearTimers(), [clearTimers]);
 
   // ── 운영자 패널 ─────────────────────────────
-  const updateTier = (i: number, patch: Partial<PrizeTier>) =>
-    setTiers((prev) => prev.map((t, idx) => (idx === i ? { ...t, ...patch } : t)));
-  const addTier = () => setTiers((prev) => [...prev, { name: '', count: 1 }]);
-  const removeTier = (i: number) => setTiers((prev) => (prev.length > 1 ? prev.filter((_, idx) => idx !== i) : prev));
+  const editRoster = (text: string) => {
+    setRosterText(text);
+    queue({ rosterText: text });
+  };
+  const editMessage = (text: string) => {
+    setMessage(text);
+    queue({ message: text });
+  };
+  const editTiers = (next: PrizeTier[]) => {
+    setTiers(next);
+    queue({ tiers: next });
+  };
+  const updateTier = (i: number, patch: Partial<PrizeTier>) => editTiers(tiers.map((t, idx) => (idx === i ? { ...t, ...patch } : t)));
+  const addTier = () => editTiers([...tiers, { name: '', count: 1 }]);
+  const removeTier = (i: number) => {
+    if (tiers.length > 1) editTiers(tiers.filter((_, idx) => idx !== i));
+  };
 
   const replayLast = () => {
     if (!lastResult) return;
@@ -167,9 +346,10 @@ export default function CreditsStage({
 
   const clearLast = () => {
     if (!lastResult) return;
-    if (!window.confirm('이 브라우저에 남은 지난 추첨 결과를 지울까요? 명단은 그대로 둡니다.')) return;
+    if (!window.confirm('저장된 지난 추첨 결과를 지울까요? 다른 기기에서도 지워집니다. 명단은 그대로 둡니다.')) return;
     drop(RESULT_KEY);
     setLastResult(null);
+    queue({ lastResult: null }, 0);
   };
 
   /** 어느 단계에서든 대기 화면으로 되돌린다. 저장된 결과는 건드리지 않는다. */
@@ -249,7 +429,8 @@ export default function CreditsStage({
 
   // ── 무대 ─────────────────────────────
   const startDraw = useCallback(() => {
-    if (phase !== 'idle') return;
+    // 서버 명단을 받기 전에는 시작하지 않는다 (이 브라우저의 옛 명단으로 뽑는 일을 막는다)
+    if (phase !== 'idle' || sync === 'loading') return;
     // 명단이나 인원이 비어 있으면 추첨 대신 운영자 패널을 연다
     if (roster.entries.length === 0 || cleanTiers.length === 0) {
       setPanelOpen(true);
@@ -269,6 +450,7 @@ export default function CreditsStage({
       const result: SavedResult = { at: new Date().toISOString(), tiers: cleanTiers, winners: picked, poolSize: roster.entries.length };
       save(RESULT_KEY, result);
       setLastResult(result);
+      queue({ lastResult: result }, 0);
     }
     setPhase('playing');
 
@@ -284,7 +466,7 @@ export default function CreditsStage({
     }
     const c = creditsVideoRef.current;
     if (c) c.currentTime = 0;
-  }, [phase, roster.entries, cleanTiers, rehearsal, lastResult, armed, videoOk]);
+  }, [phase, sync, roster.entries, cleanTiers, rehearsal, lastResult, armed, videoOk, queue]);
 
   // 본편이 끝나면 크레딧으로
   useEffect(() => {
@@ -391,9 +573,11 @@ export default function CreditsStage({
   const idleOnScreen = phase === 'idle' || (phase === 'playing' && videoOk && !showStarted);
   const idleHint = armed
     ? '저장된 추첨 결과가 있습니다 · Space 를 한 번 더 누르면 새로 추첨합니다 · Esc 취소'
-    : roster.entries.length === 0
-      ? '명단이 비어 있습니다 · S 키로 운영자 패널을 열어 입력하세요'
-      : `응모 ${roster.entries.length}명 · Space 키를 누르면 상영이 시작됩니다${audioLocked ? ' · M 대기 음악 켜기' : muted ? ' · 음소거' : ''}`;
+    : sync === 'loading'
+      ? '저장된 명단을 불러오는 중…'
+      : roster.entries.length === 0
+        ? '명단이 비어 있습니다 · S 키로 운영자 패널을 열어 입력하세요'
+        : `응모 ${roster.entries.length}명 · Space 키를 누르면 상영이 시작됩니다${audioLocked ? ' · M 대기 음악 켜기' : muted ? ' · 음소거' : ''}`;
 
   return (
     <div className={`ar-stage is-${phase} ${idleVideo ? 'has-idle-video' : ''}`} style={{ ['--ar-dim' as string]: creditsDim, ['--ar-lines' as string]: lineCount }}>
@@ -486,12 +670,22 @@ export default function CreditsStage({
           </button>
         </header>
 
+        <p className={`ar-sync is-${sync}`} role="status">
+          <span className="ar-sync-dot" aria-hidden="true" />
+          <span>{SYNC_TEXT[sync]}</span>
+          {(sync === 'error' || sync === 'auth' || sync === 'not_ready') && (
+            <button type="button" className="ar-link-btn" onClick={retrySync}>
+              다시 시도
+            </button>
+          )}
+        </p>
+
         <section className="ar-block">
           <h2>응모자 명단</h2>
           <textarea
             className="ar-textarea"
             value={rosterText}
-            onChange={(e) => setRosterText(e.target.value)}
+            onChange={(e) => editRoster(e.target.value)}
             placeholder={'한 줄에 한 명씩 붙여 넣으세요.\n이름 뒤에 쉼표로 부서를 적으면 이름 옆에 작게 표시됩니다.\n\n예)\n홍길동\n김철수, 디자인팀'}
             spellCheck={false}
             rows={9}
@@ -499,7 +693,6 @@ export default function CreditsStage({
           <p className="ar-meta">
             추첨 대상 <b>{roster.entries.length}</b>명
             {roster.duplicates > 0 && <> · 같은 줄 {roster.duplicates}건은 한 번만 반영</>}
-            <span className="ar-muted"> · 이 브라우저에만 저장됩니다</span>
           </p>
         </section>
 
@@ -537,7 +730,7 @@ export default function CreditsStage({
 
         <section className="ar-block">
           <h2>축하 멘트</h2>
-          <input className="ar-input ar-input-wide" value={message} maxLength={40} placeholder={defaultMessage} onChange={(e) => setMessage(e.target.value)} />
+          <input className="ar-input ar-input-wide" value={message} maxLength={40} placeholder={defaultMessage} onChange={(e) => editMessage(e.target.value)} />
           <p className="ar-meta ar-muted">엔딩 크레딧에서 당첨자 이름 위에 표시됩니다.</p>
         </section>
 

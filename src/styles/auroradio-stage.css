@@ -30,6 +30,19 @@ html:has(.auroradio-body) { background: var(--ar-bg); }
 .ar-panel.is-open { transform: none; visibility: visible; transition: transform 0.26s ease; }
 .ar-panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; padding-bottom: 16px; }
 .ar-panel-title { font-family: var(--ar-font-kr); font-weight: 600; font-size: 22px; line-height: 1.25; margin: 6px 0 0; }
+.ar-sync { display: flex; align-items: center; gap: 9px; margin: 0 0 16px; font-size: 13px; line-height: 1.5; color: var(--ar-muted); }
+.ar-sync-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ar-gold); }
+.ar-sync.is-synced .ar-sync-dot { background: #6fbf8b; }
+.ar-sync.is-loading .ar-sync-dot, .ar-sync.is-saving .ar-sync-dot { animation: ar-sync-pulse 1s ease-in-out infinite alternate; }
+.ar-sync.is-error, .ar-sync.is-auth, .ar-sync.is-not_ready { color: #e58a83; }
+.ar-sync.is-error .ar-sync-dot, .ar-sync.is-auth .ar-sync-dot, .ar-sync.is-not_ready .ar-sync-dot { background: #c4423a; }
+.ar-link-btn {
+  flex: none; margin-left: auto; min-height: 32px; padding: 4px 12px; border-radius: 999px; border: 1px solid currentColor;
+  background: transparent; color: inherit; font: 700 12px var(--ar-font-ui); cursor: pointer;
+}
+.ar-link-btn:focus-visible { outline: 2px solid var(--ar-gold); outline-offset: 2px; }
+@keyframes ar-sync-pulse { from { opacity: 1; } to { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .ar-sync-dot { animation: none !important; } }
 .ar-check { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 15px; cursor: pointer; }
 .ar-check input { width: 20px; height: 20px; accent-color: var(--ar-gold); cursor: pointer; }
 .ar-block { border-top: 1px solid var(--ar-line); padding: 18px 0; }

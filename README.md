@@ -42,7 +42,7 @@ src/
 ├── styles/            global.css · chuseok.css
 └── layouts/           Base.astro · AdminLayout.astro
 scripts/simulate-chuseok.ts          ← 결과 분포 시뮬레이션
-supabase/schema.sql · supabase/chuseok_schema.sql
+supabase/schema.sql · supabase/chuseok_schema.sql · supabase/auroradio_schema.sql
 ```
 
 ## 한가위 캐릭터 테스트 — 콘텐츠 교체
@@ -92,7 +92,7 @@ pnpm install      # 또는 npm install / yarn
 ### 2. Supabase 프로젝트 준비
 
 1. https://supabase.com 에서 새 프로젝트 생성
-2. SQL Editor 열고 `supabase/schema.sql` 전체 붙여넣기 → Run, 이어서 `supabase/chuseok_schema.sql` 도 Run
+2. SQL Editor 열고 `supabase/schema.sql` 전체 붙여넣기 → Run, 이어서 `supabase/chuseok_schema.sql`, `supabase/auroradio_schema.sql` 도 Run
 3. Project Settings → API 에서 두 키 복사:
    - `Project URL`
    - `service_role` secret key (서버 전용, 노출 금지)
